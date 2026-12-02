@@ -5,7 +5,8 @@ Interactieve plattegrond van de Cloud Expo-beursvloer. Tik op een stand om te zi
 - Zoeken op exposant, standnummer of trefwoord (bijv. "backup", "firewall")
 - Filteren op categorie (Security, Cloud & hosting, Storage & backup, …)
 - Pinch/scroll om te zoomen, slepen om te verschuiven
-- Deelbare links per stand, bijv. `/#stand=412`
+- **📍 Waar ben ik?** Tik op de knop en daarna op de kaart, of gebruik "Ik sta hier" bij een stand. De app onthoudt je positie en tekent een stippellijn naar de stand die je zoekt.
+- Deelbare links per stand, bijv. `/#stand=412`, en een link die je positie zet, bijv. `/#hier=1208` (handig voor QR-codes bij standen)
 
 ## Structuur
 

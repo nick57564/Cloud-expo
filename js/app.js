@@ -39,12 +39,15 @@
     points: "0,90 60,25 200,12 1460,4 1460,110 1190,440 1190,598 880,645 790,700 790,1360 465,1360 95,1060 95,505 0,505"
   }, vp);
 
+  const layer = el("g", { id: "booths" }, vp);
+  const meLayer = el("g", { id: "melayer" }, vp);
+
   const order = { deco: 0, area: 1, food: 2, ehbo: 3, theater: 4, stage: 5, booth: 6 };
   const sorted = [...BOOTHS].sort((a, b) => (order[a.t || "booth"] - order[b.t || "booth"]));
 
   for (const b of sorted) {
     const t = b.t || "booth";
-    const g = el("g", { class: `b ${t}`, "data-id": b.id }, vp);
+    const g = el("g", { class: `b ${t}`, "data-id": b.id }, layer);
     if ((b.id === "F3" || b.id === "F4")) g.classList.add("light");
     if (t === "booth" && !byBooth[b.id]) g.classList.add("empty");
     const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
@@ -153,6 +156,12 @@
     const wasTap = moved <= 6 && pointers.size === 1;
     end(e);
     if (!wasTap) return;
+    if (picking) {
+      const p = toVB(e.clientX, e.clientY);
+      setMe({ x: (p.x - tx) / s, y: (p.y - ty) / s, label: "" });
+      stopPicking();
+      return;
+    }
     const target = document.elementFromPoint(e.clientX, e.clientY);
     const g = target && target.closest(".b");
     if (g && !g.classList.contains("deco")) selectBooth(g.dataset.id);
@@ -169,9 +178,15 @@
   document.getElementById("zfit").onclick = () => animateTo(1, 0, 0);
 
   // ---------- Selectie & detailpaneel ----------
-  const clearSel = () => document.querySelectorAll(".b.sel").forEach(n => n.classList.remove("sel", "pulse"));
+  let targets = [];
+  const clearSel = () => {
+    document.querySelectorAll(".b.sel").forEach(n => n.classList.remove("sel", "pulse"));
+    targets = []; drawMe();
+  };
   const mark = ids => {
     clearSel();
+    targets = ids.filter(id => boothById[id]);
+    drawMe();
     for (const id of ids) if (els[id]) {
       els[id].classList.add("sel", "pulse");
       els[id].parentNode.appendChild(els[id]); // naar voren
@@ -194,11 +209,22 @@
     </div>`;
   };
 
-  const openSheet = html => {
+  const openSheet = (html, hereBooth) => {
+    const here = hereBooth
+      ? `<button class="herebtn" data-here="${hereBooth}">📍 Ik sta hier</button>`
+      : "";
+    const info = me && targets.length && !(hereBooth && me.booth === hereBooth)
+      ? `<p class="route-info">Volg de blauwe stippellijn vanaf jouw positie${me.booth ? ` (bij ${esc(boothName(me.booth))})` : ""}.</p>`
+      : "";
+    html = html.replace(/(<p class="sub">[\s\S]*?<\/p>)/, `$1${info}${here}`);
     sheetBody.innerHTML = html;
     sheet.hidden = false;
     sheet.scrollTop = 0;
     sheetBody.querySelectorAll("[data-goto]").forEach(btn => btn.onclick = () => selectBooth(btn.dataset.goto));
+    sheetBody.querySelectorAll("[data-here]").forEach(btn => btn.onclick = () => {
+      setMeAtBooth(btn.dataset.here);
+      btn.textContent = "✓ Je locatie is ingesteld";
+    });
   };
   const closeSheet = () => { sheet.hidden = true; clearSel(); history.replaceState(null, "", location.pathname); };
   document.getElementById("sheetClose").onclick = closeSheet;
@@ -212,13 +238,13 @@
     history.replaceState(null, "", `#stand=${encodeURIComponent(id)}`);
     const list = (byBooth[id] || []).slice().sort((a, c) => a.name.localeCompare(c.name));
     const t = b.t || "booth";
-    if (INFO[id]) return openSheet(`<h2>${INFO[id][0]}</h2><p class="sub">${INFO[id][1]}</p>`);
-    if (t === "theater") return openSheet(`<h2>${esc(b.label)}</h2><p class="sub">Presentatiezaal – check het sessieprogramma van Cloud Expo voor de tijden.</p>`);
+    if (INFO[id]) return openSheet(`<h2>${INFO[id][0]}</h2><p class="sub">${INFO[id][1]}</p>`, id);
+    if (t === "theater") return openSheet(`<h2>${esc(b.label)}</h2><p class="sub">Presentatiezaal – check het sessieprogramma van Cloud Expo voor de tijden.</p>`, id);
     const title = t === "booth" ? `Stand ${esc(id)}` : esc(b.label || id);
     const sub = list.length
       ? `${list.length} exposant${list.length > 1 ? "en" : ""}`
       : "Geen exposant bekend voor deze stand.";
-    openSheet(`<h2>${title}</h2><p class="sub">${sub}</p>${list.map(ex => exCard(ex, false)).join("")}`);
+    openSheet(`<h2>${title}</h2><p class="sub">${sub}</p>${list.map(ex => exCard(ex, false)).join("")}`, id);
   }
 
   function selectExhibitor(ex) {
@@ -276,8 +302,73 @@
     activeCat = c.dataset.cat; applyFilter();
   });
 
+  // ---------- Mijn locatie ----------
+  const meBtn = document.getElementById("me");
+  const banner = document.getElementById("mebanner");
+  const clearBtn = document.getElementById("meClear");
+  const KEY = "cloudexpo-me";
+  let me = null, picking = false;
+  try { me = JSON.parse(localStorage.getItem(KEY)); } catch (_) { me = null; }
+
+  const centerOf = id => {
+    const b = boothById[id];
+    return b.shape === "circle" || !b.poly ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : { x: 160, y: 1000 };
+  };
+
+  function drawMe() {
+    meLayer.innerHTML = "";
+    meBtn.classList.toggle("set", !!me);
+    if (!me) return;
+    if (targets.length) {
+      // lijn naar de dichtstbijzijnde stand van de selectie
+      const pts = targets.map(centerOf);
+      const t = pts.reduce((a, c) => Math.hypot(c.x - me.x, c.y - me.y) < Math.hypot(a.x - me.x, a.y - me.y) ? c : a);
+      if (Math.hypot(t.x - me.x, t.y - me.y) > 25) el("line", { class: "route", x1: me.x, y1: me.y, x2: t.x, y2: t.y }, meLayer);
+    }
+    el("circle", { class: "me-ring", cx: me.x, cy: me.y, r: 14 }, meLayer);
+    el("circle", { class: "me-dot", cx: me.x, cy: me.y, r: 8 }, meLayer);
+    el("text", { class: "me-label", x: me.x, y: me.y - 16 }, meLayer).textContent = "Jij";
+  }
+
+  function setMe(pos) {
+    me = pos;
+    try { me ? localStorage.setItem(KEY, JSON.stringify(me)) : localStorage.removeItem(KEY); } catch (_) {}
+    drawMe();
+  }
+  function setMeAtBooth(id) {
+    const c = centerOf(id);
+    // net naast de stand, in het gangpad eronder
+    const b = boothById[id];
+    setMe({ x: c.x, y: b.poly ? c.y : b.y + b.h + 10, booth: id });
+  }
+
+  function startPicking() {
+    picking = true;
+    document.body.classList.add("picking");
+    banner.hidden = false;
+    clearBtn.hidden = !me;
+    if (me) {
+      const r = svg.getBoundingClientRect();
+      const p = toVB(r.left + r.width / 2, r.top + r.height / 2);
+      const ns = Math.max(s, 2);
+      animateTo(ns, p.x - me.x * ns, p.y - me.y * ns);
+    }
+  }
+  function stopPicking() {
+    picking = false;
+    document.body.classList.remove("picking");
+    banner.hidden = true;
+  }
+  meBtn.onclick = () => (picking ? stopPicking() : startPicking());
+  document.getElementById("meCancel").onclick = stopPicking;
+  clearBtn.onclick = () => { setMe(null); stopPicking(); };
+
   // ---------- Start ----------
   apply(); applyFilter();
+  // #hier=412 → zet je locatie bij stand 412 (handig voor QR-codes)
+  const h = location.hash.match(/hier=([^&]+)/);
+  if (h && boothById[decodeURIComponent(h[1])]) setMeAtBooth(decodeURIComponent(h[1]));
+  drawMe();
   const m = location.hash.match(/stand=([^&]+)/);
   if (m) selectBooth(decodeURIComponent(m[1]));
 })();
